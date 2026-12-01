@@ -187,7 +187,6 @@ if (isset($_GET['pesan'], $mapPesan[$_GET['pesan']])) {
                     <span class="float-soft d-inline-block">📚</span> Sistem Data Buku &amp; Kategori Perpustakaan
                 </h1>
                 <p class="text-muted small mb-0">
-                    PHP Native OOP &bull; MySQL &bull; Authentication &amp; Authorization
                 </p>
             </div>
             <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -250,7 +249,7 @@ if (isset($_GET['pesan'], $mapPesan[$_GET['pesan']])) {
                     <div class="small text-muted">Kategori &amp; Rak Aktif</div>
                     <div class="fs-2 fw-bold mt-1"><?= count($listKat) ?> <span class="fs-6 fw-normal text-muted">kategori</span></div>
                 </div>
-                <div class="fs-2 float-soft">🌸</div>
+                <div class="fs-2 float-soft">📖</div>
             </div>
         </div>
     </div>
