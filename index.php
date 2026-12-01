@@ -1,490 +1,396 @@
 <?php
-require_once 'models/Kategori.php';
-require_once 'models/Buku.php';
+require_once __DIR__ . '/models/Auth.php';
+require_once __DIR__ . '/models/Authorization.php';
+require_once __DIR__ . '/models/Kategori.php';
+require_once __DIR__ . '/models/Buku.php';
 
-$kategoriObj = new Kategori();
-$bukuObj = new Buku();
+$auth = new Auth();
+$pesanError = '';
+$pesanSukses = '';
 
-if (isset($_POST['simpan_kategori'])) {
-    $kategoriObj->tambahKategori($_POST['nama_kategori'], $_POST['rak_lokasi']);
-    header("Location: index.php?pesan=kategori_ok");
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['aksi_login'])) {
+    $uname = $_POST['username'] ?? '';
+    $pass  = $_POST['password'] ?? '';
+    if ($auth->login($uname, $pass)) {
+        header("Location: index.php?pesan=login_ok");
+        exit;
+    } else {
+        $pesanError = "Username atau password salah.";
+    }
+}
+
+if (isset($_GET['logout'])) {
+    $auth->logout();
+    header("Location: index.php?pesan=logout_ok");
     exit;
 }
 
-if (isset($_POST['simpan_buku'])) {
-    $bukuObj->tambahBuku($_POST['kode_buku'], $_POST['judul_buku'], $_POST['penulis'], $_POST['stok'], $_POST['id_kategori']);
-    header("Location: index.php?pesan=buku_ok");
-    exit;
+$userAktif = $auth->currentUser();
+$roleAktif = $auth->currentRole();
+$authz     = new Authorization($roleAktif);
+
+$katModel  = new Kategori();
+$bukuModel = new Buku();
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['simpan_kategori'])) {
+    if (!$authz->canManageData()) {
+        $pesanError = "Akses ditolak: hanya Admin/Pustakawan yang boleh menambah kategori.";
+    } else {
+        $namaKat = trim($_POST['nama_kategori'] ?? '');
+        $rakLok  = trim($_POST['rak_lokasi'] ?? '');
+        if ($namaKat !== '' && $rakLok !== '') {
+            $katModel->tambahKategori($namaKat, $rakLok);
+            header("Location: index.php?pesan=kategori_ok");
+            exit;
+        }
+    }
 }
 
-if (isset($_POST['update_buku'])) {
-    $bukuObj->updateBuku(
-        $_POST['id_buku'],
-        $_POST['kode_buku'],
-        $_POST['judul_buku'],
-        $_POST['penulis'],
-        $_POST['stok'],
-        $_POST['id_kategori']
-    );
-    header("Location: index.php?pesan=update_ok");
-    exit;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['simpan_buku'])) {
+    if (!$authz->canManageData()) {
+        $pesanError = "Akses ditolak: hanya Admin/Pustakawan yang boleh menambah buku.";
+    } else {
+        $kode  = trim($_POST['kode_buku'] ?? '');
+        $judul = trim($_POST['judul_buku'] ?? '');
+        $pen   = trim($_POST['penulis'] ?? '');
+        $stok  = (int) ($_POST['stok'] ?? 0);
+        $idKat = (int) ($_POST['id_kategori'] ?? 0);
+        if ($kode !== '' && $judul !== '' && $pen !== '' && $idKat > 0) {
+            $bukuModel->tambahBuku($kode, $judul, $pen, $stok, $idKat);
+            header("Location: index.php?pesan=buku_ok");
+            exit;
+        }
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_buku'])) {
+    if (!$authz->canManageData()) {
+        $pesanError = "Akses ditolak: hanya Admin/Pustakawan yang boleh mengubah buku.";
+    } else {
+        $id    = (int) ($_POST['id_buku'] ?? 0);
+        $kode  = trim($_POST['kode_buku'] ?? '');
+        $judul = trim($_POST['judul_buku'] ?? '');
+        $pen   = trim($_POST['penulis'] ?? '');
+        $stok  = (int) ($_POST['stok'] ?? 0);
+        $idKat = (int) ($_POST['id_kategori'] ?? 0);
+        if ($id > 0 && $kode !== '' && $judul !== '' && $pen !== '' && $idKat > 0) {
+            $bukuModel->updateBuku($id, $kode, $judul, $pen, $stok, $idKat);
+            header("Location: index.php?pesan=update_ok");
+            exit;
+        }
+    }
 }
 
 if (isset($_GET['hapus'])) {
-    $bukuObj->hapusBuku($_GET['hapus']);
-    header("Location: index.php?pesan=hapus_ok");
-    exit;
+    if (!$authz->canDeleteData()) {
+        $pesanError = "Akses ditolak: hanya Admin yang boleh menghapus data buku.";
+    } else {
+        $idHapus = (int) $_GET['hapus'];
+        if ($idHapus > 0) {
+            $bukuModel->hapusBuku($idHapus);
+            header("Location: index.php?pesan=hapus_ok");
+            exit;
+        }
+    }
 }
 
-$bukuEdit = null;
-if (isset($_GET['edit'])) {
-    $bukuEdit = $bukuObj->cariBukuById($_GET['edit']);
+$editData = null;
+if (isset($_GET['edit']) && $authz->canManageData()) {
+    $editData = $bukuModel->cariBukuById((int) $_GET['edit']);
 }
 
-$keyword = isset($_GET['cari']) ? trim($_GET['cari']) : '';
-$dataKategori = $kategoriObj->ambilSemuaKategori();
-$dataBuku = ($keyword !== '') ? $bukuObj->cariBuku($keyword) : $bukuObj->ambilSemuaBuku();
+$kataKunci = trim($_GET['q'] ?? '');
+$dataBuku  = $kataKunci !== '' ? $bukuModel->cariBuku($kataKunci) : $bukuModel->ambilSemuaBuku();
+$dataKat   = $katModel->ambilSemuaKategori();
+$listKat   = [];
+if ($dataKat) {
+    while ($k = $dataKat->fetch_assoc()) {
+        $listKat[] = $k;
+    }
+}
 
-$pesan = $_GET['pesan'] ?? '';
-$notifikasi = [
+$mapPesan = [
+    'login_ok'    => 'Berhasil masuk ke akun.',
+    'logout_ok'   => 'Kamu sudah keluar dari sesi.',
     'kategori_ok' => 'Kategori baru berhasil ditambahkan.',
-    'buku_ok'     => 'Koleksi buku baru berhasil disimpan.',
-    'update_ok'   => 'Perubahan data buku sudah disimpan.',
-    'hapus_ok'    => 'Data buku telah dihapus dari daftar.'
+    'buku_ok'     => 'Judul buku baru berhasil disimpan.',
+    'update_ok'   => 'Data buku berhasil diperbarui.',
+    'hapus_ok'    => 'Data buku berhasil dihapus.',
 ];
+if (isset($_GET['pesan'], $mapPesan[$_GET['pesan']])) {
+    $pesanSukses = $mapPesan[$_GET['pesan']];
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ruang Baca & Katalog - UTS PBO</title>
+    <title>Ruang Baca &amp; Katalog — UTS PBO</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     <style>
         :root {
-            --bg-soft: #fdf8fb;
-            --card-bg: rgba(255, 255, 255, 0.92);
-            --rose-soft: #f4d9e6;
-            --lavender-soft: #e6def8;
-            --mint-soft: #d9f2e8;
-            --peach-soft: #fce5d6;
-            --accent-plum: #7c5dfa;
-            --accent-rose: #d95d9b;
-            --text-main: #332e3c;
-            --text-muted: #7a7289;
+            --bg-pastel: #fdf6f9;
+            --card-lilac: #f4effd;
+            --card-rose: #fdeef4;
+            --accent-berry: #b5659d;
+            --accent-lilac: #8b6fd4;
         }
-
         body {
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            color: var(--text-main);
+            background: linear-gradient(135deg, #fdf6f9 0%, #f2f5ff 100%);
             min-height: 100vh;
-            background:
-                radial-gradient(circle at 10% 10%, var(--lavender-soft) 0%, transparent 45%),
-                radial-gradient(circle at 90% 15%, var(--rose-soft) 0%, transparent 42%),
-                radial-gradient(circle at 80% 85%, var(--mint-soft) 0%, transparent 45%),
-                var(--bg-soft);
-            overflow-x: hidden;
+            color: #3a3247;
         }
-
-        h1, h2, h3, h4, h5, h6, .brand-font {
-            font-family: 'Quicksand', sans-serif;
-        }
-
-        @keyframes floatSlow {
-            0%, 100% { transform: translateY(0px) rotate(0deg); }
-            50% { transform: translateY(-7px) rotate(4deg); }
-        }
-
-        @keyframes floatReverse {
-            0%, 100% { transform: translateY(0px) rotate(0deg); }
-            50% { transform: translateY(6px) rotate(-5deg); }
-        }
-
-        @keyframes popIn {
-            0% {
-                opacity: 0;
-                transform: translateY(16px) scale(0.97);
-            }
-            100% {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
-        }
-
-        @keyframes wiggleCute {
-            0%, 100% { transform: rotate(0deg); }
-            25% { transform: rotate(-6deg) scale(1.04); }
-            75% { transform: rotate(6deg) scale(1.04); }
-        }
-
-        .anim-pop {
-            animation: popIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
-        }
-
-        .float-emoji {
-            display: inline-block;
-            animation: floatSlow 3.4s ease-in-out infinite;
-        }
-
-        .float-emoji-alt {
-            display: inline-block;
-            animation: floatReverse 3.8s ease-in-out infinite;
-        }
-
-        .hero-banner {
-            background: linear-gradient(120deg, #8b6eff 0%, #d96b9e 55%, #f4978e 100%);
-            border-radius: 28px;
-            color: #fff;
-            padding: 28px 32px;
-            box-shadow: 0 14px 34px rgba(139, 110, 255, 0.22);
-            position: relative;
-        }
-
-        .soft-card {
-            background: var(--card-bg);
-            backdrop-filter: blur(10px);
-            border: 1px solid rgba(255, 255, 255, 0.8);
-            border-radius: 24px;
-            box-shadow: 0 10px 28px rgba(124, 93, 250, 0.07);
-            transition: transform 0.24s ease, box-shadow 0.24s ease;
-        }
-
-        .soft-card:hover {
-            box-shadow: 0 14px 32px rgba(124, 93, 250, 0.11);
-        }
-
-        .stat-pill {
-            border-radius: 22px;
-            padding: 18px 22px;
-            border: 1px solid rgba(255, 255, 255, 0.7);
-            transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
-        }
-
-        .stat-pill:hover {
-            transform: translateY(-4px) scale(1.01);
-        }
-
-        .stat-lavender {
-            background: linear-gradient(135deg, #f3efff, #e6def8);
-        }
-
-        .stat-rose {
-            background: linear-gradient(135deg, #fff0f6, #f8d9e8);
-        }
-
-        .form-control, .form-select {
-            border-radius: 14px;
-            border: 1.5px solid #e7e2f3;
-            padding: 10px 14px;
-            background-color: #fcfbfe;
-            transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
-        }
-
-        .form-control:focus, .form-select:focus {
-            border-color: var(--accent-plum);
-            box-shadow: 0 0 0 4px rgba(124, 93, 250, 0.12);
-            background-color: #fff;
-            transform: translateY(-1px);
-        }
-
-        .btn-soft-primary {
-            background: linear-gradient(135deg, #7c5dfa, #9f67ff);
-            border: none;
-            color: #fff;
-            border-radius: 14px;
-            padding: 10px 16px;
-            font-weight: 600;
-            transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
-        }
-
-        .btn-soft-primary:hover {
-            transform: translateY(-2px) scale(1.01);
-            opacity: 0.96;
-            color: #fff;
-        }
-
-        .btn-soft-primary:active {
-            transform: scale(0.97);
-        }
-
-        .btn-soft-outline {
-            border-radius: 14px;
-            border: 1.5px solid #d5c8f8;
-            color: #6b4de6;
-            font-weight: 600;
-            padding: 9px 14px;
-            background: #faf8ff;
-            transition: all 0.2s ease;
-        }
-
-        .btn-soft-outline:hover {
-            background: #efe9fe;
-            color: #5537d4;
-            transform: translateY(-1px);
-        }
-
-        .book-item {
-            background: #ffffff;
-            border: 1.5px solid #f1ecf9;
+        .pastel-card {
+            background: rgba(255, 255, 255, 0.9);
+            border: 1px solid #f0e4f7;
             border-radius: 20px;
-            padding: 16px 20px;
-            opacity: 0;
-            animation: popIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-            animation-delay: calc(var(--i, 0) * 70ms);
-            transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+            box-shadow: 0 10px 28px rgba(155, 126, 189, 0.08);
+            transition: transform 0.25s ease, box-shadow 0.25s ease;
         }
-
-        .book-item:hover {
-            transform: translateY(-3px) scale(1.006);
-            border-color: #d8c8fa;
-            box-shadow: 0 10px 24px rgba(124, 93, 250, 0.1);
+        .pastel-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 14px 32px rgba(155, 126, 189, 0.13);
         }
-
-        .kode-tag, .kat-tag {
-            display: inline-block;
-            transition: transform 0.2s ease;
-        }
-
-        .kode-tag:hover, .kat-tag:hover {
-            animation: wiggleCute 0.45s ease;
-        }
-
-        .kode-tag {
-            background-color: #f3efff;
-            color: #6d4aff;
-            font-weight: 700;
-            font-size: 0.78rem;
-            padding: 5px 11px;
-            border-radius: 999px;
-        }
-
-        .kat-tag {
-            background-color: #fff0f6;
-            color: #c94b88;
-            font-weight: 600;
-            font-size: 0.78rem;
-            padding: 5px 11px;
-            border-radius: 999px;
-        }
-
-        .alert-soft {
+        .stat-lavender { background: var(--card-lilac); border-radius: 16px; }
+        .stat-rose { background: var(--card-rose); border-radius: 16px; }
+        .btn-pastel {
+            background: linear-gradient(135deg, #c782b8, #9c7ae0);
+            color: #fff;
             border: none;
-            border-radius: 18px;
-            background: #e8f8f1;
-            color: #1f6f50;
-            font-weight: 500;
-            animation: popIn 0.4s ease;
+            border-radius: 12px;
+            transition: transform 0.18s ease, opacity 0.18s ease;
         }
-
-        @media (prefers-reduced-motion: reduce) {
-            *, *::before, *::after {
-                animation-duration: 0.01ms !important;
-                animation-iteration-count: 1 !important;
-                transition-duration: 0.01ms !important;
-            }
+        .btn-pastel:hover {
+            color: #fff;
+            transform: scale(1.02);
+            opacity: 0.95;
         }
+        @keyframes floatSoft {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-5px); }
+        }
+        @keyframes popIn {
+            from { opacity: 0; transform: translateY(8px) scale(0.98); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .float-soft { animation: floatSoft 3.4s ease-in-out infinite; }
+        .pop-in { animation: popIn 0.35s ease both; }
     </style>
 </head>
 <body>
-
 <div class="container py-4 py-md-5">
-    <div class="hero-banner anim-pop mb-4">
-        <span class="badge rounded-pill bg-white text-dark bg-opacity-90 mb-2 px-3 py-2 fw-semibold">
-            <span class="float-emoji">✨</span> Koleksi &amp; Rak Buku
-        </span>
-        <h1 class="fw-bold fs-2 mb-1">
-            Katalog Buku &amp; Kategori <span class="float-emoji-alt">🎀</span>
-        </h1>
-        <p class="mb-0 text-white-50">Kelola koleksi bacaan, lokasi rak, pencarian cepat, dan pembaruan data</p>
-    </div>
-        <div class="text-md-end small bg-white bg-opacity-15 px-4 py-3 rounded-4">
-            <div class="fw-semibold">Perpustakaan</div>
-            <div class="text-white-75">Relasi Buku &amp; Kategori</div>
+    <div class="pastel-card p-4 mb-4 pop-in">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h1 class="h4 fw-bold mb-1">
+                    <span class="float-soft d-inline-block">📚</span> Sistem Data Buku &amp; Kategori Perpustakaan
+                </h1>
+                <p class="text-muted small mb-0">
+                    PHP Native OOP &bull; MySQL &bull; Authentication &amp; Authorization
+                </p>
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="badge rounded-pill px-3 py-2 bg-light text-dark border">
+                    Role: <strong><?= htmlspecialchars(Authorization::formatRole($roleAktif)) ?></strong>
+                </span>
+                <?php if ($userAktif): ?>
+                    <span class="small text-muted">Halo, <strong><?= htmlspecialchars($userAktif['nama_lengkap']) ?></strong></span>
+                    <a href="index.php?logout=1" class="btn btn-sm btn-outline-secondary rounded-pill px-3">Logout</a>
+                <?php else: ?>
+                    <button class="btn btn-sm btn-pastel px-3" data-bs-toggle="collapse" data-bs-target="#formLoginBox">
+                        Login Akun
+                    </button>
+                <?php endif; ?>
+            </div>
         </div>
+
+        <?php if (!$userAktif): ?>
+            <div class="collapse <?= $pesanError !== '' ? 'show' : '' ?> mt-3 pt-3 border-top" id="formLoginBox">
+                <form method="POST" class="row g-2 align-items-end">
+                    <div class="col-md-4">
+                        <label class="form-label small mb-1">Username</label>
+                        <input type="text" name="username" class="form-control form-control-sm" placeholder="admin atau anggota" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small mb-1">Password</label>
+                        <input type="password" name="password" class="form-control form-control-sm" placeholder="••••••••" required>
+                    </div>
+                    <div class="col-md-4">
+                        <button type="submit" name="aksi_login" class="btn btn-sm btn-pastel w-100">Masuk</button>
+                    </div>
+                    <div class="col-12">
+                        <small class="text-muted">Demo akun: <code>admin</code> / <code>admin123</code> atau <code>anggota</code> / <code>anggota123</code>.</small>
+                    </div>
+                </form>
+            </div>
+        <?php endif; ?>
     </div>
 
-    <?php if (isset($notifikasi[$pesan])) : ?>
-        <div class="alert alert-soft alert-dismissible fade show mb-4 px-4 py-3" role="alert">
-            <span class="float-emoji me-1">🌷</span> <?= htmlspecialchars($notifikasi[$pesan]); ?>
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-        </div>
+    <?php if ($pesanSukses !== ''): ?>
+        <div class="alert alert-success border-0 rounded-4 pop-in"><?= htmlspecialchars($pesanSukses) ?></div>
+    <?php endif; ?>
+    <?php if ($pesanError !== ''): ?>
+        <div class="alert alert-danger border-0 rounded-4 pop-in"><?= htmlspecialchars($pesanError) ?></div>
     <?php endif; ?>
 
-    <div class="row g-3 mb-4 anim-pop" style="animation-delay: 80ms;">
+    <div class="row g-3 mb-4 pop-in">
         <div class="col-sm-6">
-            <div class="stat-pill stat-lavender d-flex justify-content-between align-items-center">
+            <div class="stat-lavender p-3 d-flex justify-content-between align-items-center">
                 <div>
-                    <div class="small text-muted fw-medium">Jumlah Judul Buku</div>
-                    <div class="fs-2 fw-bold text-dark mt-1">
-                        <?= $dataBuku->num_rows; ?> <span class="fs-6 fw-normal text-muted">judul</span>
-                    </div>
+                    <div class="small text-muted">Jumlah Judul Buku</div>
+                    <div class="fs-2 fw-bold mt-1"><?= $dataBuku ? (int) $dataBuku->num_rows : 0 ?> <span class="fs-6 fw-normal text-muted">judul</span></div>
                 </div>
-                <div class="fs-2 float-emoji">📖</div>
+                <div class="fs-2 float-soft">📖</div>
             </div>
         </div>
         <div class="col-sm-6">
-            <div class="stat-pill stat-rose d-flex justify-content-between align-items-center">
+            <div class="stat-rose p-3 d-flex justify-content-between align-items-center">
                 <div>
-                    <div class="small text-muted fw-medium">Kategori &amp; Rak Aktif</div>
-                    <div class="fs-2 fw-bold text-dark mt-1">
-                        <?= $dataKategori->num_rows; ?> <span class="fs-6 fw-normal text-muted">kategori</span>
-                    </div>
+                    <div class="small text-muted">Kategori &amp; Rak Aktif</div>
+                    <div class="fs-2 fw-bold mt-1"><?= count($listKat) ?> <span class="fs-6 fw-normal text-muted">kategori</span></div>
                 </div>
-                <div class="fs-2 float-emoji-alt">🌸</div>
+                <div class="fs-2 float-soft">🌸</div>
             </div>
         </div>
     </div>
 
-    <div class="row g-4 align-items-start">
-        <div class="col-lg-4 anim-pop" style="animation-delay: 140ms;">
-            <div class="soft-card p-4 mb-4">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="fw-bold mb-0">
-                        <?= $bukuEdit ? '✏️ Ubah Data Buku' : '✨ Input Buku Baru'; ?>
-                    </h5>
-                    <?php if ($bukuEdit) : ?>
-                        <a href="index.php" class="small text-decoration-none fw-semibold" style="color: var(--accent-rose);">Batalkan</a>
-                    <?php endif; ?>
-                </div>
-
-                <form method="POST">
-                    <?php if ($bukuEdit) : ?>
-                        <input type="hidden" name="id_buku" value="<?= $bukuEdit['id_buku']; ?>">
-                    <?php endif; ?>
-
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold text-muted">Kode Buku</label>
-                        <input type="text" name="kode_buku" class="form-control" placeholder="Misal: BK-003"
-                               value="<?= $bukuEdit ? htmlspecialchars($bukuEdit['kode_buku']) : ''; ?>" required>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold text-muted">Judul Buku</label>
-                        <input type="text" name="judul_buku" class="form-control" placeholder="Judul lengkap buku..."
-                               value="<?= $bukuEdit ? htmlspecialchars($bukuEdit['judul_buku']) : ''; ?>" required>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold text-muted">Penulis</label>
-                        <input type="text" name="penulis" class="form-control" placeholder="Nama penulis..."
-                               value="<?= $bukuEdit ? htmlspecialchars($bukuEdit['penulis']) : ''; ?>" required>
-                    </div>
-
-                    <div class="row g-2 mb-4">
-                        <div class="col-5">
-                            <label class="form-label small fw-semibold text-muted">Stok</label>
-                            <input type="number" name="stok" class="form-control" min="0"
-                                   value="<?= $bukuEdit ? (int)$bukuEdit['stok'] : 1; ?>" required>
+    <div class="row g-4">
+        <?php if ($authz->canManageData()): ?>
+            <div class="col-lg-4">
+                <div class="pastel-card p-4 mb-4 pop-in">
+                    <h2 class="h6 fw-bold mb-3"><?= $editData ? '✏️ Edit Data Buku' : '➕ Tambah Judul Buku' ?></h2>
+                    <form method="POST">
+                        <?php if ($editData): ?>
+                            <input type="hidden" name="id_buku" value="<?= (int) $editData['id_buku'] ?>">
+                        <?php endif; ?>
+                        <div class="mb-2">
+                            <label class="form-label small">Kode Buku</label>
+                            <input type="text" name="kode_buku" class="form-control form-control-sm"
+                                   value="<?= htmlspecialchars($editData['kode_buku'] ?? '') ?>" required>
                         </div>
-                        <div class="col-7">
-                            <label class="form-label small fw-semibold text-muted">Kategori</label>
-                            <select name="id_kategori" class="form-select" required>
-                                <?php foreach ($dataKategori as $kat) : ?>
-                                    <?php $selected = ($bukuEdit && $bukuEdit['id_kategori'] == $kat['id_kategori']) ? 'selected' : ''; ?>
-                                    <option value="<?= $kat['id_kategori']; ?>" <?= $selected; ?>>
-                                        <?= htmlspecialchars($kat['nama_kategori']); ?>
+                        <div class="mb-2">
+                            <label class="form-label small">Judul Buku</label>
+                            <input type="text" name="judul_buku" class="form-control form-control-sm"
+                                   value="<?= htmlspecialchars($editData['judul_buku'] ?? '') ?>" required>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Penulis</label>
+                            <input type="text" name="penulis" class="form-control form-control-sm"
+                                   value="<?= htmlspecialchars($editData['penulis'] ?? '') ?>" required>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Stok</label>
+                            <input type="number" min="0" name="stok" class="form-control form-control-sm"
+                                   value="<?= htmlspecialchars($editData['stok'] ?? '1') ?>" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small">Kategori</label>
+                            <select name="id_kategori" class="form-select form-select-sm" required>
+                                <option value="">-- Pilih Kategori --</option>
+                                <?php foreach ($listKat as $kat): ?>
+                                    <?php $selected = ((int) ($editData['id_kategori'] ?? 0) === (int) $kat['id_kategori']) ? 'selected' : ''; ?>
+                                    <option value="<?= (int) $kat['id_kategori'] ?>" <?= $selected ?>>
+                                        <?= htmlspecialchars($kat['nama_kategori']) ?> (<?= htmlspecialchars($kat['rak_lokasi']) ?>)
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                    </div>
+                        <div class="d-flex gap-2">
+                            <?php if ($editData): ?>
+                                <button type="submit" name="update_buku" class="btn btn-sm btn-pastel flex-grow-1">Simpan Perubahan</button>
+                                <a href="index.php" class="btn btn-sm btn-outline-secondary">Batal</a>
+                            <?php else: ?>
+                                <button type="submit" name="simpan_buku" class="btn btn-sm btn-pastel w-100">Simpan Buku</button>
+                            <?php endif; ?>
+                        </div>
+                    </form>
+                </div>
 
-                    <?php if ($bukuEdit) : ?>
-                        <button type="submit" name="update_buku" class="btn btn-warning w-100 rounded-4 py-2 fw-semibold">
-                            Simpan Perubahan
-                        </button>
-                    <?php else : ?>
-                        <button type="submit" name="simpan_buku" class="btn btn-soft-primary w-100">
-                            + Masukkan ke Koleksi
-                        </button>
-                    <?php endif; ?>
-                </form>
+                <div class="pastel-card p-4 pop-in">
+                    <h2 class="h6 fw-bold mb-3">🏷️ Tambah Kategori</h2>
+                    <form method="POST">
+                        <div class="mb-2">
+                            <label class="form-label small">Nama Kategori</label>
+                            <input type="text" name="nama_kategori" class="form-control form-control-sm" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small">Lokasi Rak</label>
+                            <input type="text" name="rak_lokasi" class="form-control form-control-sm" required>
+                        </div>
+                        <button type="submit" name="simpan_kategori" class="btn btn-sm btn-pastel w-100">Simpan Kategori</button>
+                    </form>
+                </div>
             </div>
+        <?php endif; ?>
 
-            <div class="soft-card p-4">
-                <h5 class="fw-bold mb-3">🏷️ Tambah Kategori</h5>
-                <form method="POST">
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold text-muted">Nama Kategori</label>
-                        <input type="text" name="nama_kategori" class="form-control" placeholder="Misal: Desain &amp; Kreatif" required>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold text-muted">Posisi Rak</label>
-                        <input type="text" name="rak_lokasi" class="form-control" placeholder="Misal: Rak D-01" required>
-                    </div>
-                    <button type="submit" name="simpan_kategori" class="btn btn-soft-outline w-100">
-                        + Tambah Kategori
-                    </button>
-                </form>
-            </div>
-        </div>
-
-        <div class="col-lg-8 anim-pop" style="animation-delay: 200ms;">
-            <div class="soft-card p-4">
-                <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3 mb-4">
-                    <div>
-                        <h5 class="fw-bold mb-0">🌷 Daftar Koleksi Buku</h5>
-                        <small class="text-muted">Terhubung dengan kategori &amp; letak rak</small>
-                    </div>
-
+        <div class="<?= $authz->canManageData() ? 'col-lg-8' : 'col-12' ?>">
+            <div class="pastel-card p-4 pop-in">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <h2 class="h6 fw-bold mb-0">📋 Katalog Buku</h2>
                     <form method="GET" class="d-flex gap-2">
-                        <input type="text" name="cari" class="form-control form-control-sm"
-                               style="min-width: 190px;"
-                               placeholder="Cari judul, penulis, kategori..."
-                               value="<?= htmlspecialchars($keyword); ?>">
-                        <button type="submit" class="btn btn-sm btn-soft-primary px-3">Cari</button>
-                        <?php if ($keyword !== '') : ?>
-                            <a href="index.php" class="btn btn-sm btn-light border rounded-3 px-2 d-flex align-items-center">Reset</a>
+                        <input type="text" name="q" class="form-control form-control-sm"
+                               placeholder="Cari judul / penulis / kategori..." value="<?= htmlspecialchars($kataKunci) ?>">
+                        <button type="submit" class="btn btn-sm btn-pastel px-3">Cari</button>
+                        <?php if ($kataKunci !== ''): ?>
+                            <a href="index.php" class="btn btn-sm btn-outline-secondary">Reset</a>
                         <?php endif; ?>
                     </form>
                 </div>
 
-                <?php if ($dataBuku->num_rows > 0) : ?>
-                    <div class="d-flex flex-column gap-3">
-                        <?php $idx = 0; ?>
-                        <?php while ($row = $dataBuku->fetch_assoc()) : ?>
-                            <div class="book-item d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3"
-                                 style="--i: <?= $idx++; ?>;">
-                                <div>
-                                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                                        <span class="kode-tag"><?= htmlspecialchars($row['kode_buku']); ?></span>
-                                        <span class="kat-tag"><?= htmlspecialchars($row['nama_kategori']); ?></span>
-                                        <?= Buku::labelStok($row['stok']); ?>
-                                    </div>
-                                    <h6 class="fw-bold fs-6 mb-1"><?= htmlspecialchars($row['judul_buku']); ?></h6>
-                                    <div class="small text-muted">
-                                        Penulis: <span class="fw-medium text-dark"><?= htmlspecialchars($row['penulis']); ?></span>
-                                        <span class="mx-2">&bull;</span>
-                                        <span>📍 <?= htmlspecialchars($row['rak_lokasi']); ?></span>
-                                    </div>
-                                </div>
-
-                                <div class="d-flex gap-2 align-self-end align-self-md-center text-nowrap">
-                                    <a href="?edit=<?= $row['id_buku']; ?>" class="btn btn-sm btn-light border rounded-3 px-3 fw-medium">
-                                        Edit
-                                    </a>
-                                    <a href="?hapus=<?= $row['id_buku']; ?>"
-                                       onclick="return confirm('Yakin ingin menghapus buku ini?')"
-                                       class="btn btn-sm btn-outline-danger rounded-3 px-3 fw-medium">
-                                        Hapus
-                                    </a>
-                                </div>
-                            </div>
-                        <?php endwhile; ?>
-                    </div>
-                <?php else : ?>
-                    <div class="text-center py-5 text-muted">
-                        <div class="fs-2 mb-2 float-emoji">🍃</div>
-                        <div class="fw-semibold">Belum ada buku yang cocok</div>
-                        <div class="small">Coba kata kunci lain atau tambahkan koleksi baru di sebelah kiri.</div>
-                    </div>
-                <?php endif; ?>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle small mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Kode</th>
+                                <th>Judul &amp; Penulis</th>
+                                <th>Kategori &amp; Rak</th>
+                                <th>Status Stok</th>
+                                <?php if ($authz->canManageData() || $authz->canDeleteData()): ?>
+                                    <th class="text-end">Aksi</th>
+                                <?php endif; ?>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if ($dataBuku && $dataBuku->num_rows > 0): ?>
+                                <?php while ($row = $dataBuku->fetch_assoc()): ?>
+                                    <tr>
+                                        <td class="fw-semibold"><?= htmlspecialchars($row['kode_buku']) ?></td>
+                                        <td>
+                                            <div class="fw-semibold"><?= htmlspecialchars($row['judul_buku']) ?></div>
+                                            <div class="text-muted"><?= htmlspecialchars($row['penulis']) ?></div>
+                                        </td>
+                                        <td>
+                                            <div><?= htmlspecialchars($row['nama_kategori']) ?></div>
+                                            <div class="text-muted"><?= htmlspecialchars($row['rak_lokasi']) ?></div>
+                                        </td>
+                                        <td><?= Buku::labelStok((int) $row['stok']) ?></td>
+                                        <?php if ($authz->canManageData() || $authz->canDeleteData()): ?>
+                                            <td class="text-end text-nowrap">
+                                                <?php if ($authz->canManageData()): ?>
+                                                    <a href="index.php?edit=<?= (int) $row['id_buku'] ?>" class="btn btn-sm btn-outline-primary py-0 px-2">Edit</a>
+                                                <?php endif; ?>
+                                                <?php if ($authz->canDeleteData()): ?>
+                                                    <a href="index.php?hapus=<?= (int) $row['id_buku'] ?>"
+                                                       class="btn btn-sm btn-outline-danger py-0 px-2"
+                                                       onclick="return confirm('Yakin hapus buku ini?')">Hapus</a>
+                                                <?php endif; ?>
+                                            </td>
+                                        <?php endif; ?>
+                                    </tr>
+                                <?php endwhile; ?>
+                            <?php else: ?>
+                                <tr>
+                                    <td colspan="5" class="text-center text-muted py-4">Belum ada data buku yang cocok.</td>
+                                </tr>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </div>
 </div>
-
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>
