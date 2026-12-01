@@ -91,7 +91,6 @@ $notifikasi = [
             font-family: 'Quicksand', sans-serif;
         }
 
-        /* Animasi Keyframes */
         @keyframes floatSlow {
             0%, 100% { transform: translateY(0px) rotate(0deg); }
             50% { transform: translateY(-7px) rotate(4deg); }
@@ -290,8 +289,6 @@ $notifikasi = [
 <body>
 
 <div class="container py-4 py-md-5">
-    <!-- Header Luwes -->
-    <!-- Header Luwes -->
     <div class="hero-banner anim-pop mb-4">
         <span class="badge rounded-pill bg-white text-dark bg-opacity-90 mb-2 px-3 py-2 fw-semibold">
             <span class="float-emoji">✨</span> Koleksi &amp; Rak Buku
@@ -314,7 +311,6 @@ $notifikasi = [
         </div>
     <?php endif; ?>
 
-    <!-- Ringkasan Angka -->
     <div class="row g-3 mb-4 anim-pop" style="animation-delay: 80ms;">
         <div class="col-sm-6">
             <div class="stat-pill stat-lavender d-flex justify-content-between align-items-center">
@@ -341,7 +337,6 @@ $notifikasi = [
     </div>
 
     <div class="row g-4 align-items-start">
-        <!-- Kolom Kiri: Form Tambah/Edit Buku & Tambah Kategori -->
         <div class="col-lg-4 anim-pop" style="animation-delay: 140ms;">
             <div class="soft-card p-4 mb-4">
                 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -425,7 +420,6 @@ $notifikasi = [
             </div>
         </div>
 
-        <!-- Kolom Kanan: Pencarian & Daftar Buku Berbentuk Kartu Luwes -->
         <div class="col-lg-8 anim-pop" style="animation-delay: 200ms;">
             <div class="soft-card p-4">
                 <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3 mb-4">
